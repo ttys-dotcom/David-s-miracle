@@ -18,7 +18,6 @@
   .desktop-only { display: block; } .mobile-only { display: none; }
   body.is-mobile .desktop-only { display: none; } body.is-mobile .mobile-only { display: block; }
   
-  /* Стили для магазина апгрейдов */
   #upgradeUI { position: fixed; inset: 0; background: rgba(10, 14, 20, 0.85); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 20; opacity: 0; pointer-events: none; transition: opacity 0.3s; }
   #upgradeUI.active { opacity: 1; pointer-events: auto; }
   #upgradeUI h2 { color: #ffc000; font-size: 28px; margin-bottom: 20px; letter-spacing: 2px; text-transform: uppercase; }
@@ -59,14 +58,15 @@
   const upgradeUI = document.getElementById('upgradeUI');
   const upgradeCards = document.getElementById('upgradeCards');
 
-  // ── ЗАГРУЗКА КАРТИНОК (БЕЗ BASE64) ──
+  // ── ФОТО ГЕРОЯ (ЗДЕСЬ ПУСТО, ЧТОБЫ КОД НЕ ЛОМАЛСЯ) ──
   const heroImage = new Image();
-  heroImage.src = 'hero.jpg'; // Имя файла с фото героя
+  heroImage.src = 'hero.jpg'; // Позже сюда можно вставить файл или ссылку
   let heroLoaded = false;
   heroImage.onload = () => { heroLoaded = true; };
 
+  // ── ФОТО ВРАГОВ (ЗДЕСЬ ПУСТО) ──
   const enemyImage = new Image();
-  enemyImage.src = 'enemy.jpg'; // Имя файла с фото врагов
+  enemyImage.src = 'enemy.jpg'; // Позже сюда можно вставить файл или ссылку
   let enemyLoaded = false;
   enemyImage.onload = () => { enemyLoaded = true; };
 
@@ -387,4 +387,84 @@
     requestAnimationFrame(loop); 
   }
 
- 
+  function startGame() {
+    state = 'playing'; lastTime = performance.now(); score = 0; wave = 0; waveTimer = 0.5; gameTime = 0; rage = 0; 
+    particles = []; floatTexts = []; pickups = []; bullets = []; enemies = []; enemyBullets = [];
+    updateDashButtonPos(); 
+    player.x = W / 2; player.y = H / 2; player.r = isMobile ? Math.max(W, H) * 0.035 : 15; 
+    player.hp = player.maxHp; player.fireCd = 0; player.fireRate = 0.14; player.bulletDmg = 12; player.speed = 260; 
+    player.multishot = 1; player.spread = 0; player.dashCd = 0; player.dashTime = 0; player.invuln = 1;
+    
+    spawnWave(); 
+    overlay.classList.add('hidden');
+    upgradeUI.classList.remove('active');
+  }
+
+  function gameOver() {
+    state = 'dead'; overlay.classList.remove('hidden');
+    overlay.innerHTML = `<h1>ТЫ ПАЛ</h1><p style="font-size:24px; color:#ffc000; margin:16px 0;">СЧЁТ: ${score} | ВОЛНА: ${wave}</p><button id="restartBtn">ЕЩЁ РАЗ</button>`;
+    document.getElementById('restartBtn').addEventListener('click', startGame);
+  }
+
+  window.addEventListener('keydown', (e) => { 
+    const k = e.key.toLowerCase(); keys[k] = true; 
+    if (k === ' ' && state === 'playing' && player.dashCd <= 0) { 
+      let ddx = (keys['d']||keys['в']?1:0) - (keys['a']||keys['ф']?1:0);
+      let ddy = (keys['s']||keys['ы']?1:0) - (keys['w']||keys['ц']?1:0);
+      if (ddx === 0 && ddy === 0) { ddx = Math.cos(player.angle); ddy = Math.sin(player.angle); }
+      const l = Math.hypot(ddx, ddy); player.dashDir = { x: ddx/l, y: ddy/l };
+      player.dashTime = 0.15; player.dashCd = 1.2; player.invuln = 0.3; 
+    } 
+  });
+  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+  canvas.addEventListener('mousemove', (e) => { if (isMobile) return; const rect = canvas.getBoundingClientRect(); mouse.x = (e.clientX - rect.left) * (W / rect.width); mouse.y = (e.clientY - rect.top) * (H / rect.height); });
+  canvas.addEventListener('mousedown', () => { if (!isMobile) mouse.down = true; });
+  window.addEventListener('mouseup', () => { mouse.down = false; });
+
+  canvas.addEventListener('touchstart', (e) => {
+    if (!isMobile) return; e.preventDefault(); const rect = canvas.getBoundingClientRect();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i]; const tx = (t.clientX - rect.left) * (W / rect.width); const ty = (t.clientY - rect.top) * (H / rect.height);
+      if (dist({x:tx, y:ty}, touch.dashBtn) < touch.dashBtn.r * 1.3) { 
+        if (player.dashCd <= 0 && state === 'playing') { 
+          let ddx = touch.move.dx, ddy = touch.move.dy; 
+          if (ddx === 0 && ddy === 0) { ddx = Math.cos(player.angle); ddy = Math.sin(player.angle); } 
+          const l = Math.hypot(ddx, ddy); player.dashDir = { x: ddx/l, y: ddy/l }; 
+          player.dashTime = 0.15; player.dashCd = 1.2; player.invuln = 0.3; 
+        } continue; 
+      }
+      if (tx < W / 2) { touch.move.active = true; touch.move.id = t.identifier; touch.move.baseX = tx; touch.move.baseY = ty; touch.move.dx = 0; touch.move.dy = 0; }
+      else { touch.aim.active = true; touch.aim.id = t.identifier; touch.aim.baseX = tx; touch.aim.baseY = ty; touch.aim.dx = 0; touch.aim.dy = 0; }
+    }
+  }, { passive: false });
+
+  canvas.addEventListener('touchmove', (e) => {
+    if (!isMobile) return; e.preventDefault(); const rect = canvas.getBoundingClientRect();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i]; const tx = (t.clientX - rect.left) * (W / rect.width); const ty = (t.clientY - rect.top) * (H / rect.height);
+      if (touch.move.active && t.identifier === touch.move.id) { 
+        const dx = tx - touch.move.baseX; const dy = ty - touch.move.baseY; const len = Math.hypot(dx, dy); const maxR = 50; 
+        touch.move.dx = (len > maxR ? dx/len : dx/maxR); touch.move.dy = (len > maxR ? dy/len : dy/maxR); 
+      }
+      if (touch.aim.active && t.identifier === touch.aim.id) { 
+        const dx = tx - touch.aim.baseX; const dy = ty - touch.aim.baseY; const len = Math.hypot(dx, dy); 
+        if (len > 10) { player.angle = Math.atan2(dy, dx); touch.aim.dx = dx/len; touch.aim.dy = dy/len; } 
+      }
+    }
+  }, { passive: false });
+
+  canvas.addEventListener('touchend', (e) => { 
+    if (!isMobile) return; e.preventDefault(); 
+    for (let i = 0; i < e.changedTouches.length; i++) { 
+      const id = e.changedTouches[i].identifier; 
+      if (touch.move.id === id) { touch.move.active = false; touch.move.dx = 0; touch.move.dy = 0; } 
+      if (touch.aim.id === id) { touch.aim.active = false; touch.aim.dx = 0; touch.aim.dy = 0; } 
+    } 
+  }, { passive: false });
+
+  startBtn.addEventListener('click', startGame);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
